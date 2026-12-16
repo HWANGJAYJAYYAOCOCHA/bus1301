@@ -233,6 +233,7 @@
       LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR: '오늘 API 호출 한도를 넘었어요.',
       SERVICE_ACCESS_DENIED_ERROR: '이 API에 대한 활용신청이 필요해요.',
       NO_OPENAPI_SERVICE_ERROR: 'API 주소가 바뀌었거나 폐기됐어요.',
+      HTTP_ERROR: '인증키는 통과했는데 인천시 쪽 서버가 오류를 돌려줘요(HTTP_ERROR). 키 문제가 아니라 제공기관 서버 문제라 잠시 뒤 다시 시도해 주세요.',
     };
     return m[msg] || msg;
   }
@@ -294,19 +295,25 @@
     const tries = [];
     if (provider !== 'tago') for (const id of INCHEON_IDS) tries.push(['incheon', id, S.inRoute, S.inLoc]);
     if (provider !== 'incheon') for (const id of TAGO_IDS) tries.push(['tago', id, S.tgRoute, S.tgLoc]);
-    const errs = [];
+    const errs = new Map();   // API 이름 -> 메시지
+    const note = (name, e) => errs.set(name, /등록되지 않은 인증키/.test(e.message) ? '활용신청 전이거나 승인 대기 중' : e.message);
+    let locOk = null;
     for (const [src, id, route, loc] of tries) {
+      const nm = src === 'incheon' ? '인천 ' : 'TAGO ';
       try {
         const stops = await route(id);
         if (stops.length >= 20) return { source: src, routeId: id, stops };
-      } catch (e) { errs.push(`${src === 'incheon' ? '인천 BIS' : 'TAGO'}: ${e.message}`); if (/인증키|한도|활용신청/.test(e.message)) continue; }
-      try { // 노선 API를 신청 안 했을 수 있으니 위치 API로도 확인
+      } catch (e) { note(nm + '노선조회', e); }
+      try { // 노선 API를 신청 안 했어도 위치 API만으로 쓸 수 있다
         const b = await loc(id);
         if (b.length) return { source: src, routeId: id, stops: null };
-      } catch (e) { errs.push(`${src === 'incheon' ? '인천 BIS' : 'TAGO'} 위치: ${e.message}`); }
+        if (!locOk) locOk = { source: src, routeId: id, stops: null };  // 응답은 정상, 지금 운행 차만 없음
+      } catch (e) { note(nm + '위치정보', e); }
     }
-    const keyErr = errs.map(e => e.replace(/^[^:]+: /, '')).find(e => /인증키|한도|활용신청/.test(e));
-    throw new ApiError(keyErr || [...new Set(errs)].join(' / ') || '1301번 노선을 찾지 못했어요. 운행 차가 없는 밤에는 확인이 안 될 수 있으니, 인천광역시_버스노선 조회도 활용신청해 주세요.');
+    // 위치 API가 정상 응답했는데 차가 0대면(밤 등) 첫 번째로 응답한 쪽으로 연결해 둔다
+    if (locOk) return locOk;
+    const lines = [...errs].map(([k, v]) => `${k}: ${v}`);
+    throw new ApiError(lines.join(' / ') || '1301번 노선을 찾지 못했어요.');
   }
 
   async function fetchBuses(key, fetchText, DOMParserImpl, conn) {
