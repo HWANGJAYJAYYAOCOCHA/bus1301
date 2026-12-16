@@ -158,7 +158,7 @@ a{color:var(--red)}
 </details>
 </main>
 
-<script src="engine.js"></script>
+<script src="engine.js?v=3"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js"></script>
 <script>
 {
@@ -259,15 +259,25 @@ function releaseWake() { try { wake && wake.release(); } catch (e) {} wake = nul
 
 /* ───── 화면 ───── */
 const target = () => cands.find(x => x.catchable) || null;
+// 공과대학 정류장 기준 운행 시간(첫차 5분 전 ~ 막차 5분 뒤)인가
+const inService = now => { const m = (now - B.midnight(now)) / 60; return m >= B.SERVICE.first - 10 && m <= B.SERVICE.last + 5; };
 
 function renderHero() {
   const now = nowS(), t = target(), cd = $('cd');
   cd.className = 'big num';
   if (!t) {
-    cd.classList.add('none'); cd.textContent = '예측 없음';
+    cd.classList.add('none');
+    if (!inService(now)) {
+      $('heroLbl').textContent = '1301번 운행 시간이 아니에요';
+      cd.textContent = '운행 끝';
+      $('heroSub').innerHTML = `막차 <span class="num">${hm(B.midnight(now) + B.SERVICE.last * 60)}</span> · 첫차 <span class="num">${hm(B.midnight(now) + B.SERVICE.first * 60)}</span><small>공과대학 정류장 기준이에요. 운행 시간이 아닐 때는 예측과 알림을 내지 않아요.</small>`;
+      return;
+    }
+    $('heroLbl').textContent = '9호관에서 나갈 때까지';
+    cd.textContent = '예측 없음';
     $('heroSub').innerHTML = mode === 'nokey' ? '설정에 인증키를 넣으면 시작해요.<small>먼저 둘러보려면 ‘데모 보기’를 눌러 보세요.</small>'
       : mode === 'error' ? '연결 오류가 있어요.<small>아래 빨간 상자의 내용을 확인해 주세요.</small>'
-      : '지금 탈 수 있는 차를 아직 못 찾았어요.<small>운행 시간(05:00~23:00)인지 확인하고, 앱을 열어 두면 학습 시간표가 쌓여요.</small>';
+      : '지금 탈 수 있는 차를 아직 못 찾았어요.<small>앱을 열어 두면 학습 시간표가 쌓여서 예측이 생겨요.</small>';
     return;
   }
   const lead = t.leave - now, toStop = t.t - now, walk = S.cfg.walk * 60;
@@ -282,7 +292,7 @@ function renderHero() {
 
 function renderNext() {
   const now = nowS();
-  if (!cands.length) { $('next').innerHTML = `<div class="empty">${mode === 'nokey' ? '인증키를 넣거나 데모를 켜면 여기에 다음 버스가 나와요.' : '표시할 버스가 없어요.'}</div>`; return; }
+  if (!cands.length) { $('next').innerHTML = `<div class="empty">${!inService(now) ? '오늘 운행이 끝났어요. 첫차는 05:00 무렵이에요.' : mode === 'nokey' ? '인증키를 넣거나 데모를 켜면 여기에 다음 버스가 나와요.' : '표시할 버스가 없어요.'}</div>`; return; }
   $('next').innerHTML = cands.map(x => {
     const tag = SRC[x.src] || [x.src, ''], lead = x.leave - now;
     return `<div class="row ${x.catchable ? '' : 'miss'}"><div class="t num">${hm(x.t)}</div>
@@ -360,6 +370,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e;
 $('watchBtn').addEventListener('click', async () => {
   beep('prep');
   if (watching()) { S.watchUntil = 0; eng.goT = {}; releaseWake(); }
+  else if (!inService(nowS())) { $('watchHint').textContent = '지금은 1301번 운행 시간이 아니라 알림을 켤 수 없어요 (막차 22:30, 첫차 05:00).'; return; }
   else {
     S.watchUntil = nowS() + 90 * 60; eng.goT = {}; eng.sent = [];
     if ('Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
