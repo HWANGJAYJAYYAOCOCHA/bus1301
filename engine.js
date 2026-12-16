@@ -12,6 +12,8 @@
   //  - 귀로 인천 구간 정거장당 평균 약 110초
   //  - 돌아온 차가 차고지에 들어간 뒤 그대로 운행을 마치기도 함 → 회차 추정은 불확실하게 둔다
   const DEFAULTS = { perStop: 100, turnaround: 12 * 60, turnaroundSd: 420 };
+  // 운행 시간 (공과대학 정류장 기준, 분). 막차 22:30 — 이 밖의 예측·알림은 내지 않는다
+  const SERVICE = { first: 5 * 60, last: 22 * 60 + 30 };
 
   const KST = 9 * 3600;
   const kstDate = t => new Date((t + KST) * 1000);           // UTC 메서드로 읽으면 한국 시각
@@ -169,6 +171,11 @@
         if (out.length && x.t - out[out.length - 1].t < 90 && !/^(live|garage)/.test(x.src)) continue;
         out.push(x);
       }
+      // 운행 시간 밖(막차 뒤, 첫차 전)의 후보는 버린다 — 막차 뒤 돌아온 차는 다시 나가지 않는다
+      const first = cfg.first ?? SERVICE.first, last = cfg.last ?? SERVICE.last;
+      const inService = x => { const m = (x.t - mid) / 60; return m >= first - 10 && m <= last + 5; };
+      const kept = out.filter(inService);
+      out.length = 0; out.push(...kept);
       const walk = cfg.walk * 60, wait = cfg.wait * 60;
       for (const x of out) {
         x.safety = Math.min(0.5 * x.spread, 120);   // 놓치지 않게 오차의 절반(최대 2분) 일찍
@@ -187,6 +194,11 @@
       const evs = [];
       const emit = (kind, title, body, t) => { evs.push({ id: now + kind, kind, title, body, ts: now }); this.sent.push([kind, t, now]); this.sent = this.sent.slice(-60); };
       if (now > watchUntil) return { evs, off: false };
+      const nowMin = (now - midnight(now)) / 60, last = cfg.last ?? SERVICE.last;
+      if (nowMin > last + 5 && !Object.keys(this.goT).length) {
+        evs.push({ id: now + 'off', kind: 'off', title: '오늘 운행이 끝났어요', body: `막차(${hhmm(midnight(now) + last * 60)})가 지나서 알림을 껐어요.`, ts: now });
+        return { evs, off: true };
+      }
       // '지금 출발'을 보낸 버스가 정류장을 지나고 3분 뒤 자동 종료
       const gts = Object.values(this.goT);
       if (gts.length && gts.every(t => now - t > 180)) {
@@ -327,7 +339,7 @@
     constructor() {
       const r = rng(1301); this.slots = []; let m = 300;
       const steps = [20, 22, 24, 26, 28, 30];
-      while (m < 22 * 60 + 40) { this.slots.push(m + (r() * 6 - 3)); m += steps[Math.floor(r() * steps.length)]; }
+      while (m <= 22 * 60 + 30) { this.slots.push(m + (r() * 6 - 3)); m += steps[Math.floor(r() * steps.length)]; }
       this.per = 70;
     }
     stopTimes(mid) { const r = rng(Math.floor(mid / 86400)); return this.slots.map(s => mid + s * 60 + (r() * 240 - 120)); }
@@ -355,6 +367,6 @@
     }
   }
 
-  const api = { Engine, Demo, STOPS, DEFAULTS, detect, fetchBuses, xmlRecords, tagoItems, ApiError, hhmm, midnight, daytype, median };
+  const api = { Engine, Demo, STOPS, DEFAULTS, SERVICE, detect, fetchBuses, xmlRecords, tagoItems, ApiError, hhmm, midnight, daytype, median };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.B1301 = api;
 })(typeof self !== 'undefined' ? self : this);
